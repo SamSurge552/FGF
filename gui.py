@@ -23,6 +23,8 @@ GOALS = (
     (3, "3  巡逻"),
     (4, "4  方舟"),
     (5, "5  金币"),
+    (7, "7  加入金币"),
+    (8, "8  遗迹"),
 )
 
 
@@ -52,6 +54,7 @@ class App(tk.Tk):
         self.use_queue = tk.BooleanVar(value=bool(saved.get("use_queue", False)))
         self.queue: list[dict] = list(saved.get("queue") or [])
         self.watch_only = tk.BooleanVar(value=bool(saved.get("watch_only", False)))
+        self.low_tribute = tk.BooleanVar(value=bool(saved.get("low_tribute", False)))
         self.rally_minutes = tk.IntVar(value=saved["rally_minutes"])
         self.thresh_vars: dict[str, tk.DoubleVar] = {}
         saved_thresh = saved.get("thresh") or {}
@@ -108,6 +111,7 @@ class App(tk.Tk):
             ("无限", self.infinite, None),
             ("编排", self.use_queue, None),
             ("只看不打", self.watch_only, None),
+            ("低级贡品", self.low_tribute, None),
             ("屏幕标记", self.show_marks, self.on_marks),
         )
         for i, (text, var, cmd) in enumerate(checks):
@@ -169,6 +173,7 @@ class App(tk.Tk):
         self.apply_settings()
         t0 = calibrate.timeouts_goal0()
         t1 = calibrate.timeouts_goal1()
+        t1_low = calibrate.timeouts_goal1("goal1_low")
         self.append_log(
             f"爪牙校准 样本{int(t0['samples'])} 平均{t0['median']:.1f}s  "
             f"超时{t0['gone_wait']:.0f}s"
@@ -176,6 +181,10 @@ class App(tk.Tk):
         self.append_log(
             f"贡品校准 样本{int(t1['samples'])} 平均{t1['median']:.1f}s  "
             f"出场{t1['appear_wait']:.0f}s 超时{t1['gone_wait']:.0f}s"
+        )
+        self.append_log(
+            f"低级贡品校准 样本{int(t1_low['samples'])} 平均{t1_low['median']:.1f}s  "
+            f"出场{t1_low['appear_wait']:.0f}s 超时{t1_low['gone_wait']:.0f}s"
         )
         self.show_windows()
 
@@ -504,6 +513,7 @@ class App(tk.Tk):
         config.MARK_PREVIEW_SEC = preview
         config.INFINITE = bool(self.infinite.get())
         config.WATCH_ONLY = bool(self.watch_only.get())
+        config.LOW_TRIBUTE = bool(self.low_tribute.get())
         return {
             "minutes": minutes,
             "thresh": thresh,
@@ -677,8 +687,10 @@ class App(tk.Tk):
         calibrate.reset()
         t0 = calibrate.timeouts_goal0()
         t1 = calibrate.timeouts_goal1()
+        t1_low = calibrate.timeouts_goal1("goal1_low")
         self.append_log(
-            f"已清空校准  爪牙超时{t0['gone_wait']:.0f}s  贡品超时{t1['gone_wait']:.0f}s"
+            f"已清空校准  爪牙超时{t0['gone_wait']:.0f}s  贡品超时{t1['gone_wait']:.0f}s  "
+            f"低级贡品超时{t1_low['gone_wait']:.0f}s"
         )
 
     def show_windows(self) -> None:
@@ -755,7 +767,7 @@ class App(tk.Tk):
             goal = 0
         if goal == 6:
             goal = 2
-        if goal not in (0, 1, 2, 3, 4, 5):
+        if goal not in (0, 1, 2, 3, 4, 5, 7, 8):
             goal = 0
         mode = "scan" if self.hud_test.get() else "click"
         applied = self.apply_settings()
@@ -776,6 +788,7 @@ class App(tk.Tk):
             "mark_preview_sec": int(applied["preview"]),
             "infinite": bool(applied["infinite"]),
             "watch_only": bool(applied["watch_only"]),
+            "low_tribute": bool(self.low_tribute.get()),
             "use_queue": bool(self.use_queue.get()),
             "queue": [dict(step) for step in self.queue],
             "show_marks": bool(self.show_marks.get()),
@@ -826,6 +839,7 @@ def _default_settings() -> dict:
         "show_marks": True,
         "infinite": False,
         "watch_only": False,
+        "low_tribute": False,
         "use_queue": False,
         "queue": [],
         "windows": {},
@@ -852,7 +866,7 @@ def load_gui_settings() -> dict:
     goal = int(raw.get("goal", data["goal"]))
     if goal == 6:
         goal = 2
-    data["goal"] = goal if goal in (0, 1, 2, 3, 4, 5) else 0
+    data["goal"] = goal if goal in (0, 1, 2, 3, 4, 5, 7, 8) else 0
     data["count"] = int(_clamp(raw.get("count", data["count"]), 1, 99, 10))
     if "hud_test" in raw:
         data["mode"] = "scan" if raw.get("hud_test") else "click"
@@ -862,6 +876,7 @@ def load_gui_settings() -> dict:
     data["show_marks"] = bool(raw.get("show_marks", True))
     data["infinite"] = bool(raw.get("infinite", False))
     data["watch_only"] = bool(raw.get("watch_only", False))
+    data["low_tribute"] = bool(raw.get("low_tribute", False))
     data["use_queue"] = bool(raw.get("use_queue", False))
     queue = []
     for step in raw.get("queue") or []:
@@ -872,7 +887,7 @@ def load_gui_settings() -> dict:
             count = int(step.get("count"))
         except (TypeError, ValueError):
             continue
-        if goal not in (0, 1, 2, 3, 4, 5):
+        if goal not in (0, 1, 2, 3, 4, 5, 7, 8):
             continue
         queue.append({"goal": goal, "count": max(1, min(99, count))})
     data["queue"] = queue
