@@ -89,9 +89,12 @@ def timeouts_goal1(bucket: str = "goal1") -> dict[str, float]:
     gone_wait = float(config.RALLY_WAIT)
     gone_confirm = 2.0
     min_rally = float(config.DEFAULT_AVG_WAIT)
+    appear_cap = float(
+        config.GOLD_APPEAR_CAP if bucket == "goldjoin" else config.RALLY_APPEAR_CAP
+    )
     if apps:
         recent_apps = apps[-_RECENT:]
-        appear_wait = min(45.0, max(10.0, max(recent_apps) * 2.2 + 1.0))
+        appear_wait = min(appear_cap, max(10.0, max(recent_apps) * 2.2 + 1.0))
     if len(durs) >= _RECENT:
         recent = durs[-_RECENT:]
         med = sorted(recent)[len(recent) // 2]

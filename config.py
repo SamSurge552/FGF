@@ -48,6 +48,9 @@ SHIP_HUD_THRESH = 0.75
 # OpenCV HSV。船体亮灰绿。
 SHIP_HSV_LO = (28, 25, 110)
 SHIP_HSV_HI = (45, 70, 210)
+# 命中块里落在 ruin_gold.png 自身 HSV 最小最大里的像素占比。
+# 20261129 遗迹界面：金色 0.996–1.000，紫色和绿色徽章是 0。0.90 在这段空档里。
+RUIN_GOLD_FRAC = 0.90
 # 点「查看」之后整图认等级。灰度二值，和 pic/lvl/tpl 同一套。
 LVL_TPL = os.path.join(PIC, "lvl", "tpl")
 LVL_MIN = 16
@@ -85,6 +88,11 @@ SHIP_WAIT = 10.0
 SETTINGS_WAIT = 8.0
 RALLY_RED_WAIT = 5.0
 RALLY_WAIT = 300.0
+# 认新旗的出场等待封顶。金币船见过约 40 秒，45 会把还在飞的当成没旗。
+RALLY_APPEAR_CAP = 45.0
+GOLD_APPEAR_CAP = 90.0
+# 加入金币（目标7）船队栏有旗时，等打完的上限。大船。目标5是小船，不要用这个。
+GOLD_FLAG_WAIT = 15 * 60
 # 黄确认后一直没有过线的旗：只短等修理，不要占用整段集结超时
 RALLY_NO_FLAG_WAIT = 20.0
 # 贡品成功先不看邮件。别的舰队自动组队也会带进 WIN+NEW+LOOT。
@@ -182,8 +190,10 @@ TEMPLATES = {
     "ruinstart": os.path.join(STABLE, "ruinstart.png"),
     "ruinskip": os.path.join(STABLE, "ruinskip.png"),
     "ruinsucc": os.path.join(STABLE, "ruinsucc.png"),
+    "ruinfail": os.path.join(STABLE, "ruinfail.png"),
     "ruinrefresh": os.path.join(STABLE, "ruinrefresh.png"),
     "ruin_done": os.path.join(STABLE, "ruin_done.png"),
+    "ruinzero": os.path.join(STABLE, "ruinzero.png"),
 }
 
 # 面板上每一项单独对应一个模板。改这里的默认值，再由助手设置覆盖。
@@ -244,8 +254,10 @@ THRESH_FIELDS = (
     ("ruinstart", "遗迹开始", 0.88),
     ("ruinskip", "跳过战斗", 0.88),
     ("ruinsucc", "遗迹确认", 0.88),
+    ("ruinfail", "遗迹失败", 0.88),
     ("ruinrefresh", "刷新遗迹", 0.88),
     ("ruin_done", "遗迹已尽", 0.88),
+    ("ruinzero", "遗迹为零", 0.88),
     ("ship_icon", "船标", 0.50),
     ("ship_hud", "船标误检", 0.75),
     ("lvl", "等级数字", 0.80),
@@ -263,7 +275,7 @@ def thresh_for(name: str) -> float:
 _MATCH_SLACK = 0.10
 _MATCH_FLOOR = 0.70
 # 这几项分差本来就小，或者分数不是同一套，不放宽
-_NO_SLACK = {"lvl", "ship_icon", "atk", "flag", "team_btn", "storage", "ship_hud"}
+_NO_SLACK = {"lvl", "ship_icon", "atk", "flag", "team_btn", "storage", "ship_hud", "ruinzero"}
 
 
 def match_floor(name: str, thresh: float) -> float:

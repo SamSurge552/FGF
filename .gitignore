@@ -32,3 +32,13 @@ pic/guild_chat2.png
 pic/guild_chat2.png.png
 pic/chat/
 logs/
+
+# 认等级失败时留下的对照图，不当模板
+pic/lvl/match/
+pic/lvl/16vs18_key.png
+pic/lvl/16vs18_x8.png
+
+# 整屏对照，不是模板
+pic/test.png
+pic/20261201_131148_375142.png
+pic/stable/help.png

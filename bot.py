@@ -578,6 +578,66 @@ def wait_repair_as_signal(
     return False
 
 
+def _wait_gold_flags(
+    matcher: Matcher,
+    rect,
+    t0: float,
+    appear_s: float | None,
+    do_click: bool,
+    floor: float,
+    phase: str,
+    gone_confirm: float,
+) -> bool:
+    """加入大船：船队栏有旗就等，不论新旧。上限 15 分钟。目标5的小船不走这里。"""
+    limit = float(config.GOLD_FLAG_WAIT)
+    logp(phase, f"船队栏有旗，不论新旧，等旗消失并且出现修理，最多 {limit / 60:.0f} 分钟")
+    t_flag = time.time()
+    gone_since: float | None = None
+    last_log = 0.0
+    noted_wait = False
+    while time.time() - t_flag < limit and not STOP.is_set():
+        frame = grab(rect)
+        now = flag_centers(matcher, frame)
+        mark_rois(matcher, frame)
+        elapsed = time.time() - t0
+        if time.time() - last_log >= 15.0:
+            logp(
+                phase,
+                f"已等{elapsed:.0f}s  当前旗={now or '无'}  "
+                f"{'修理有' if find_repair(matcher, frame) else '修理无'}  {weak_flag_hint(matcher, frame)}",
+            )
+            last_log = time.time()
+        if now:
+            gone_since = None
+            noted_wait = False
+        elif gone_since is None:
+            gone_since = time.time()
+            logp(phase, f"船队栏暂时没有旗，确认中（需连续{gone_confirm:.1f}s）")
+        elif time.time() - gone_since >= gone_confirm:
+            repair = find_repair(matcher, frame)
+            if not avg_ready(elapsed, floor):
+                if not noted_wait:
+                    note_odd(
+                        phase,
+                        f"旗已消失，未到平均前{config.AVG_EARLY_SEC:.0f}s"
+                        f"（{max(0.0, floor - config.AVG_EARLY_SEC):.0f}s），继续等",
+                    )
+                    noted_wait = True
+            elif not repair:
+                if not noted_wait:
+                    note_odd(phase, "旗已消失，但修理还没出现，可疑，继续等")
+                    noted_wait = True
+            else:
+                logp(phase, f"旗消失且出现修理  分={repair.score:.3f} {repair.center}  耗时{elapsed:.0f}s")
+                act(rect, repair, do_click, "自动修理")
+                _finish_rally(appear_s, elapsed, "flag_and_repair", "goldjoin")
+                return True
+        time.sleep(0.8)
+    note_odd(phase, f"有旗等待 {limit / 60:.0f} 分钟到了  {weak_flag_hint(matcher, grab(rect))}")
+    halt_timeout(phase)
+    return False
+
+
 def wait_flag_gone(
     matcher: Matcher,
     rect,
@@ -587,16 +647,20 @@ def wait_flag_gone(
     invite: bool = True,
 ) -> bool:
     """点黄确认后等新旗。打完=这面旗消失并且出现修理。没新旗才单独等修理。
-    invite=True 时拉人走 invite_allies，贡品和加入金币船都用这一条。
+    invite=True 时拉人走 invite_allies。贡品默认拉。加入金币传 invite=False，不拉人。
     """
     phase = "金币船" if bucket == "goldjoin" else "集结"
     t = calibrate.timeouts_goal1(bucket)
     floor = t["median"] if t["samples"] >= 1 else config.DEFAULT_AVG_WAIT
+    if bucket == "goldjoin":
+        limit_note = f"有旗超时{config.GOLD_FLAG_WAIT / 60:.0f}分钟"
+    else:
+        limit_note = f"超时{t['gone_wait']:.0f}s"
     logp(
         phase,
         f"校准 样本{int(t['samples'])} 平均{t['median']:.1f}s  "
-        f"出场等待{t['appear_wait']:.0f}s 平均{floor:.0f}s 最早平均前{config.AVG_EARLY_SEC:.0f}s 超时{t['gone_wait']:.0f}s  "
-        f"确认前旗 {before if before else '无'}",
+        f"出场等待{t['appear_wait']:.0f}s 平均{floor:.0f}s 最早平均前{config.AVG_EARLY_SEC:.0f}s "
+        f"{limit_note}  确认前旗 {before if before else '无'}",
     )
     t0 = time.time()
     appear_s: float | None = None
@@ -604,6 +668,20 @@ def wait_flag_gone(
     last_log = 0.0
     while time.time() - t0 < t["appear_wait"] and not STOP.is_set():
         frame = grab(rect)
+        if bucket == "goldjoin" and frame is not None and frame.size and matcher.find(frame, "ap_more"):
+            logp(phase, "看到行动点不足，按补充处理")
+            if refill_ap(matcher, rect, do_click):
+                yellow = wait_hit(matcher, rect, "rally_yellow", config.RALLY_RED_WAIT)
+                if yellow:
+                    logp(phase, f"补充后黄确认还在  分={yellow.score:.3f} {yellow.center}")
+                    if not click_until_gone(
+                        matcher, rect, yellow, "rally_yellow", do_click, "黄确认集结"
+                    ):
+                        return False
+                t0 = time.time()
+                last_log = 0.0
+                logp(phase, f"行动点已补充，出场等待重新算，最多 {t['appear_wait']:.0f}s")
+            continue
         region = fleet_hud_region(matcher, frame)
         now = flag_centers(matcher, frame)
         mark_rois(matcher, frame)
@@ -622,6 +700,18 @@ def wait_flag_gone(
             logp(phase, f"船队栏新旗 {appeared}  出场{appear_s:.1f}s")
             break
         time.sleep(0.5)
+    if STOP.is_set():
+        return False
+    if bucket == "goldjoin":
+        bar = flag_centers(matcher, grab(rect))
+        if appeared is not None or bar:
+            return _wait_gold_flags(
+                matcher, rect, t0, appear_s, do_click, floor, phase, t["gone_confirm"]
+            )
+        note_odd(phase, f"船队栏没有旗，改用修理当备用信号  {weak_flag_hint(matcher, grab(rect))}")
+        return wait_repair_as_signal(
+            matcher, rect, t0, None, t["gone_wait"], do_click, floor, bucket
+        )
     if appeared is None:
         note_odd(phase, f"没检测到新旗，改用修理当备用信号  {weak_flag_hint(matcher, grab(rect))}")
         if invite and bucket != "goal1_low":
@@ -699,10 +789,9 @@ def wait_hit_in(matcher: Matcher, rect, name: str, region, timeout: float, thres
         if hit:
             return hit
         time.sleep(config.LOOP_SLEEP)
-    if last is not None:
-        x, y, rw, rh = region
-        crop = last[y : y + rh, x : x + rw]
-        score, loc = matcher.best(crop, name) if crop.size else (0.0, (-1, -1))
+    if last is not None and last.size:
+        # best 自己锁到船队栏或右 HUD。先裁再交给它，会在小图上再锁一次，得到空图。
+        score, loc = matcher.best(last, name)
         logp("邀请", f"没找到 {name}  区域{region} 最高分={score:.3f}@{loc}  阈值={t:.2f}")
     return None
 
@@ -749,7 +838,6 @@ _VK_B = 0x42
 _VK_T = 0x54
 _HOTKEY_CONFIRM = 3.5
 _RUIN_OPEN_CONFIRM = 2.0
-_RUIN_SAME_PX = 24
 _RUIN_SHARD_SETTLE = 0.6
 
 
@@ -1457,7 +1545,9 @@ def _gold_pairs(matcher: Matcher, frame, dx: int, dy: int, tol: int) -> list[tup
 
 
 def join_gold_ship(matcher: Matcher, rect, do_click: bool) -> bool:
-    """点右 HUD 的 team.png，再点与 goldflag 对齐的 goldjoin，然后和贡品一样拉人并等旗。"""
+    """点右 HUD 的 team.png，再点与 goldflag 对齐的 goldjoin。
+    认船队栏新旗前先点黄确认。不拉人。
+    """
     align = gold_join_align()
     if align is None:
         halt("金币船", "goldcomp 里对不上 goldflag / goldjoin，停止，不猜位置")
@@ -1478,23 +1568,24 @@ def join_gold_ship(matcher: Matcher, rect, do_click: bool) -> bool:
     before = flag_centers(matcher, grab(rect))
     act(rect, team, do_click, "打开组队")
     pair = None
-    for attempt in range(1, 4):
-        if STOP.is_set():
-            return False
-        deadline = time.time() + config.PANEL_WAIT
-        while time.time() < deadline and not STOP.is_set():
-            frame = grab(rect)
+    t0 = time.time()
+    last_log = t0
+    logp("金币船", "组队界面等对上的金币船，直到出现或停止")
+    while not STOP.is_set():
+        frame = grab(rect)
+        found = []
+        if frame is not None and frame.size:
             found = _gold_pairs(matcher, frame, dx, dy, tol)
             mark_rois(matcher, frame)
-            if found:
-                pair = found[0]
-                break
-            time.sleep(config.LOOP_SLEEP)
-        if pair is not None:
+        if found:
+            pair = found[0]
             break
-        logp("金币船", f"第{attempt}次组队界面没有对上的金币船")
+        now = time.time()
+        if now - last_log >= config.PANEL_WAIT:
+            logp("金币船", f"组队界面还没有对上的金币船，已等{now - t0:.0f}s，继续等")
+            last_log = now
+        time.sleep(config.LOOP_SLEEP)
     if pair is None:
-        halt("金币船", "没有和 goldflag 对齐的 goldjoin，已试3次，停止")
         return False
     flag_hit, join_hit = pair
     logp(
@@ -1504,12 +1595,26 @@ def join_gold_ship(matcher: Matcher, rect, do_click: bool) -> bool:
         f"位移=({join_hit.x1 - flag_hit.x1},{join_hit.y1 - flag_hit.y1}) 对照=({dx},{dy})",
     )
     act(rect, join_hit, do_click, "加入金币船")
-    logp("金币船", "已点加入，接着按贡品拉人")
-    return wait_flag_gone(matcher, rect, before, do_click, "goldjoin", invite=True)
+    logp("金币船", "已点加入，不拉人。认船队栏新旗之前先点黄确认 rally_confirm")
+    yellow = None
+    for attempt in range(1, 4):
+        if STOP.is_set():
+            return False
+        yellow = wait_hit(matcher, rect, "rally_yellow", config.RALLY_RED_WAIT)
+        if yellow:
+            break
+        logp("金币船", f"第{attempt}次没有黄确认 rally_confirm")
+    if yellow is None:
+        halt("金币船", "找不到黄确认 rally_confirm，已试3次，停止")
+        return False
+    logp("金币船", f"点黄确认 rally_confirm  分={yellow.score:.3f} {yellow.center}")
+    if not click_until_gone(matcher, rect, yellow, "rally_yellow", do_click, "黄确认集结"):
+        return False
+    return wait_flag_gone(matcher, rect, before, do_click, "goldjoin", invite=False)
 
 
 def run_goal7(matcher: Matcher, rect, do_click: bool, count: int) -> None:
-    """加入金币船：team.png → 对齐的 goldjoin → 和贡品一样拉人，再等旗消失。"""
+    """加入金币船：team.png → 对齐的 goldjoin → 黄确认 → 认旗，不拉人，再等旗消失。"""
     done = 0
     while (config.INFINITE or done < count) and not STOP.is_set():
         logp("目标7", f"第 {done + 1} 次" if config.INFINITE else f"第 {done + 1}/{count} 次")
@@ -2328,10 +2433,6 @@ def ruin_followup(has_shard: bool, has_attack: bool) -> str:
     return "unknown"
 
 
-def ruin_is_same(a: tuple[int, int], b: tuple[int, int], px: int = _RUIN_SAME_PX) -> bool:
-    return _near(a, b, px)
-
-
 def open_ruin(matcher: Matcher, rect, do_click: bool) -> Hit | None:
     """Alt+T 最多 3 次，每次用 ruin_gold 确认。都没有再点入口。已开则不再按、不再点。"""
     already = matcher.find(grab(rect), "ruin_gold")
@@ -2374,10 +2475,13 @@ def open_ruin(matcher: Matcher, rect, do_click: bool) -> Hit | None:
     return None
 
 
-def _list_ruin_golds(matcher: Matcher, rect) -> list[Hit]:
-    hits = matcher.find_all(grab(rect), "ruin_gold")
+def _scan_ruin_board(matcher: Matcher, rect) -> tuple[list[Hit], Hit | None]:
+    """同一帧列出金色，并顺便看次数是不是 0/4。"""
+    frame = grab(rect)
+    zero = matcher.find(frame, "ruinzero")
+    hits = matcher.find_all(frame, "ruin_gold")
     hits.sort(key=lambda hit: (hit.center[1], hit.center[0]))
-    return hits
+    return hits, zero
 
 
 def _open_ruin_detail(matcher: Matcher, rect, gold: Hit, do_click: bool) -> str:
@@ -2491,7 +2595,7 @@ def _click_until_appears(
 
 
 def _fight_ruin(matcher: Matcher, rect, do_click: bool) -> str:
-    """掠夺 → 开始 → 跳过 → 确认。返回 done / ok / stop。"""
+    """掠夺 → 开始 → 跳过 → 确认或退出。返回 done / ok / fail / stop。"""
     start: Hit | None = None
     for attempt in range(1, 4):
         if STOP.is_set():
@@ -2518,11 +2622,57 @@ def _fight_ruin(matcher: Matcher, rect, do_click: bool) -> str:
     skip = _click_until_appears(matcher, rect, start, "ruinstart", "ruinskip", do_click, "遗迹开始")
     if not skip:
         return "stop"
-    succ = _click_until_appears(matcher, rect, skip, "ruinskip", "ruinsucc", do_click, "跳过战斗")
-    if not succ:
+    current = skip
+    result_kind = "miss"
+    result_hit: Hit | None = None
+    for i in range(1, 4):
+        if STOP.is_set():
+            return "stop"
+        act(rect, current, do_click, "跳过战斗" if i == 1 else "跳过战斗 再点")
+        logp("遗迹", "跳过已点，同一帧里找退出和确认")
+        deadline = time.time() + config.PANEL_WAIT
+        last = None
+        while time.time() < deadline and not STOP.is_set():
+            frame = grab(rect)
+            last = frame
+            fail = matcher.find(frame, "ruinfail")
+            succ = matcher.find(frame, "ruinsucc")
+            if fail:
+                result_kind, result_hit = "fail", fail
+                break
+            if succ:
+                result_kind, result_hit = "succ", succ
+                break
+            time.sleep(config.LOOP_SLEEP)
+        if result_kind in ("fail", "succ"):
+            break
+        if STOP.is_set():
+            return "stop"
+        if last is not None:
+            for name in ("ruinfail", "ruinsucc"):
+                score, loc = matcher.best(last, name)
+                thresh = config.thresh_for(name)
+                floor = config.match_floor(name, thresh)
+                logp(
+                    "遗迹",
+                    f"没找到 {name}  最高分={score:.3f}@{loc}  阈值={thresh:.2f}  采用{floor:.2f}",
+                )
+        still = matcher.find(grab(rect), "ruinskip")
+        if still is not None:
+            current = still
+        logp("遗迹", f"跳过战斗 第{i}次后没有退出也没有确认")
+    else:
+        halt("遗迹", "跳过战斗点了3次仍没有退出或确认，停止")
         return "stop"
-    logp("遗迹", f"出现确认，先当作这次成功  ruinsucc={succ.score:.3f} {succ.center}")
-    if not click_until_gone(matcher, rect, succ, "ruinsucc", do_click, "遗迹确认"):
+    if result_hit is None:
+        return "stop"
+    if result_kind == "fail":
+        logp("遗迹", f"打失败，点退出，跳过这座  ruinfail={result_hit.score:.3f} {result_hit.center}")
+        if not click_until_gone(matcher, rect, result_hit, "ruinfail", do_click, "遗迹退出"):
+            return "stop"
+        return "fail"
+    logp("遗迹", f"出现确认，先当作这次成功  ruinsucc={result_hit.score:.3f} {result_hit.center}")
+    if not click_until_gone(matcher, rect, result_hit, "ruinsucc", do_click, "遗迹确认"):
         return "stop"
     return "ok"
 
@@ -2556,19 +2706,48 @@ def _refresh_ruin_board(matcher: Matcher, rect, do_click: bool, why: str) -> boo
         halt("遗迹", "找不到刷新，停止")
         return False
     logp("遗迹", why)
-    act(rect, refresh, do_click, "刷新遗迹")
+    clicks: list[tuple[int, int, str]] = []
+    for i in range(2):
+        sx, sy = to_screen(rect, refresh)
+        nudged = ""
+        if do_click:
+            dx, dy = _click_nudge()
+            sx += dx
+            sy += dy
+            nudged = f"  偏移=({dx},{dy})"
+        label = "刷新遗迹" if i == 0 else "刷新遗迹 再点"
+        log(
+            f"{'CLICK' if do_click else 'DRY '} {label}  "
+            f"{refresh.name}={refresh.score:.3f}  frame={refresh.center}  screen=({sx},{sy}){nudged}"
+        )
+        clicks.append((sx, sy, label))
+    if do_click:
+        with hold_foreground(rect) as ok:
+            if not ok:
+                log("游戏窗口没到前台，仍尝试点击")
+            for i, (sx, sy, _label) in enumerate(clicks):
+                if STOP.is_set():
+                    return False
+                screen_click(sx, sy, config.CLICK_HOLD)
+                if i == 0:
+                    time.sleep(0.5)
+        time.sleep(config.CLICK_PAUSE)
     return not STOP.is_set()
 
 
 def _fight_one_ruin(matcher: Matcher, rect, do_click: bool) -> str:
     """打一次。ruinsucc 点掉并且消失之后才检测一次。返回 done / next / stop。"""
     result = _fight_ruin(matcher, rect, do_click)
+    if result == "fail":
+        return "next"
     if result != "ok":
         return "done" if result == "done" else "stop"
     decision, close = _read_ruin_followup(matcher, rect)
     if decision == "again":
         logp("遗迹", "还有英雄碎片，再打一次")
         result = _fight_ruin(matcher, rect, do_click)
+        if result == "fail":
+            return "next"
         if result != "ok":
             return "done" if result == "done" else "stop"
         close = matcher.find(grab(rect), "closeruin")
@@ -2577,7 +2756,10 @@ def _fight_one_ruin(matcher: Matcher, rect, do_click: bool) -> str:
         return "next"
     if decision == "close":
         logp("遗迹", "只有掠夺，点关闭，继续下一个")
-        if not _click_close_ruin(matcher, rect, close, do_click, must=True):
+        if close is None:
+            logp("遗迹", "没有关闭，已经回到遗迹列表，点下一个金色")
+            return "next"
+        if not _click_close_ruin(matcher, rect, close, do_click, must=False):
             return "stop"
         return "next"
     logp("遗迹", "没有碎片也没有掠夺，当作已打过两次或其他未知，继续下一个")
@@ -2596,38 +2778,42 @@ def run_goal8(matcher: Matcher, rect, do_click: bool, count: int) -> None:
             return
         if not open_ruin(matcher, rect, do_click):
             return
-        done_at: list[tuple[int, int]] = []
-        saw_shard = False
         while not STOP.is_set():
-            golds = _list_ruin_golds(matcher, rect)
-            pending = [hit for hit in golds if not any(ruin_is_same(hit.center, old) for old in done_at)]
-            logp("遗迹", f"金色遗迹 {len(golds)} 个，未处理 {len(pending)} 个")
-            if not pending:
-                why = "这一屏没有英雄碎片，刷新" if not saw_shard else "这一屏都处理完了，刷新再找"
-                if not _refresh_ruin_board(matcher, rect, do_click, why):
-                    return
-                done_at.clear()
-                saw_shard = False
-                continue
-            gold = pending[0]
-            center = gold.center
-            kind = _open_ruin_detail(matcher, rect, gold, do_click)
-            if kind == "stop" or STOP.is_set():
-                return
-            if kind == "close":
-                close = matcher.find(grab(rect), "closeruin")
-                if not _click_close_ruin(matcher, rect, close, do_click, must=True):
-                    return
-                done_at.append(center)
-                continue
-            saw_shard = True
-            outcome = _fight_one_ruin(matcher, rect, do_click)
-            if outcome == "done":
+            golds, zero = _scan_ruin_board(matcher, rect)
+            if zero:
+                logp("遗迹", f"次数已是 0  ruinzero={zero.score:.3f} {zero.center}")
                 finished = True
                 return
-            if outcome != "next":
+            logp("遗迹", f"列出金色遗迹 {len(golds)} 个。没点刷新之前不再重扫")
+            if not golds:
+                if not _refresh_ruin_board(matcher, rect, do_click, "这一屏没有金色遗迹，刷新"):
+                    return
+                continue
+            saw_shard = False
+            for index, gold in enumerate(golds, start=1):
+                if STOP.is_set():
+                    return
+                logp("遗迹", f"这份列表 {index}/{len(golds)}  {gold.center}")
+                kind = _open_ruin_detail(matcher, rect, gold, do_click)
+                if kind == "stop" or STOP.is_set():
+                    return
+                if kind == "close":
+                    close = matcher.find(grab(rect), "closeruin")
+                    if close is None:
+                        logp("遗迹", "没有关闭，列表没变，看下一个金色")
+                    elif not _click_close_ruin(matcher, rect, close, do_click, must=False):
+                        return
+                    continue
+                saw_shard = True
+                outcome = _fight_one_ruin(matcher, rect, do_click)
+                if outcome == "done":
+                    finished = True
+                    return
+                if outcome != "next":
+                    return
+            why = "这一屏没有英雄碎片，刷新" if not saw_shard else "这份列表都看完了，刷新再列出"
+            if not _refresh_ruin_board(matcher, rect, do_click, why):
                 return
-            done_at.append(center)
     finally:
         if finished:
             log("目标8 结束，今天的遗迹已经完成")
