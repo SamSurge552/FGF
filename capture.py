@@ -280,6 +280,30 @@ def screen_key(vk: int, hold: float = 0.05) -> None:
     send(0x0002)
 
 
+def screen_chord(vks: list[int], hold: float = 0.05) -> None:
+    """组合键：按顺序按下，再逆序抬起。不要并进 screen_click，也不要改 screen_key。"""
+    extra = ULONG_PTR(0)
+    keys = [int(vk) & 0xFFFF for vk in vks]
+
+    def send(key: int, flags: int) -> None:
+        inp = _INPUT()
+        inp.type = 1
+        inp.data.ki = _KEYBDINPUT(key, 0, flags, 0, extra)
+        user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(_INPUT))
+
+    pressed: list[int] = []
+    try:
+        for key in keys:
+            send(key, 0)
+            pressed.append(key)
+            time.sleep(0.02)
+        time.sleep(hold)
+    finally:
+        for key in reversed(pressed):
+            send(key, 0x0002)
+            time.sleep(0.02)
+
+
 def _enum_windows() -> list[WindowRect]:
     out: list[WindowRect] = []
 

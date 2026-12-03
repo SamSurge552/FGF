@@ -145,8 +145,15 @@ def load_bgr(path: str, bg=(48, 96, 120)) -> np.ndarray:
     return im
 
 
+def _blank_bgr() -> np.ndarray:
+    """空图不能进 cvtColor，否则整轮直接崩。"""
+    return np.zeros((1, 1, 3), np.uint8)
+
+
 def hull_binary(frame: np.ndarray) -> np.ndarray:
     """只给船标用。彩色画面按船体 HSV 变成白船黑底，其它模板不要走这里。"""
+    if frame is None or frame.size == 0:
+        return _blank_bgr()
     if frame.ndim == 2:
         bgr = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
     else:
@@ -175,8 +182,29 @@ COLOR_BINS = {
 }
 
 
+def ruin_gold_hsv_box(bgr: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """ruin_gold.png 整张的 HSV 最小和最大。色相不绕过 0，可以直接取两端。"""
+    hsv = cv2.cvtColor(bgr[:, :, :3], cv2.COLOR_BGR2HSV)
+    flat = hsv.reshape(-1, 3)
+    return flat.min(axis=0).astype(np.uint8), flat.max(axis=0).astype(np.uint8)
+
+
+def patch_is_ruin_gold(frame: np.ndarray, hit: Hit, lo: np.ndarray, hi: np.ndarray) -> bool:
+    """命中块要落在金色模板自己的颜色里。蓝、紫、红底没有这些像素。"""
+    crop = frame[hit.y1 : hit.y2, hit.x1 : hit.x2]
+    if crop.ndim != 3 or crop.shape[0] != hit.y2 - hit.y1 or crop.shape[1] != hit.x2 - hit.x1:
+        return False
+    if crop.size == 0:
+        return False
+    hsv = cv2.cvtColor(crop[:, :, :3], cv2.COLOR_BGR2HSV)
+    inside = cv2.inRange(hsv, lo, hi)
+    return float((inside > 0).mean()) >= float(config.RUIN_GOLD_FRAC)
+
+
 def color_binary(frame: np.ndarray, name: str) -> np.ndarray:
     """atk 只留暗红剑，flag 只留浅蓝旗面，team_btn 只留浅色底。其它颜色变黑。"""
+    if frame is None or frame.size == 0:
+        return _blank_bgr()
     if frame.ndim == 2:
         bgr = cv2.cvtColor(frame, cv2.COLOR_GRAY2BGR)
     else:
@@ -190,6 +218,8 @@ def color_binary(frame: np.ndarray, name: str) -> np.ndarray:
 
 def storage_binary(frame: np.ndarray) -> np.ndarray:
     """仓储。灰度达到 storage1 的灰色就留白，其余变黑。"""
+    if frame is None or frame.size == 0:
+        return _blank_bgr()
     if frame.ndim == 2:
         gray = frame
     else:
@@ -319,6 +349,11 @@ class Matcher:
             if name in ROTATE_TEMPLATES and div > 0:
                 steps = [i * (360.0 / div) for i in range(div)]
                 self._rotated[name] = [rotate_needle(needle, a) for a in steps]
+        gold = self.needles.get("ruin_gold")
+        if gold is not None:
+            self._ruin_gold_lo, self._ruin_gold_hi = ruin_gold_hsv_box(gold.bgr)
+        else:
+            self._ruin_gold_lo = self._ruin_gold_hi = None
 
     def _needles_for(self, name: str) -> list[Needle]:
         return self._rotated.get(name) or [self.needles[name]]
@@ -530,6 +565,12 @@ class Matcher:
         cand.sort(key=lambda h: -h.score)
         kept: list[Hit] = []
         for hit in cand:
+            if (
+                name == "ruin_gold"
+                and self._ruin_gold_lo is not None
+                and not patch_is_ruin_gold(frame, hit, self._ruin_gold_lo, self._ruin_gold_hi)
+            ):
+                continue
             cx, cy = hit.center
             rw = hit.x2 - hit.x1
             rh = hit.y2 - hit.y1
@@ -542,10 +583,16 @@ class Matcher:
         return kept
 
     def best(self, frame: np.ndarray, name: str) -> tuple[float, tuple[int, int]]:
+        if frame is None or frame.size == 0:
+            return 0.0, (-1, -1)
         locked = self._locked_region(name, frame)
         if locked is not None:
             x, y, w, h = locked
+            if w <= 0 or h <= 0:
+                return 0.0, (-1, -1)
             crop = frame[y : y + h, x : x + w]
+            if crop.size == 0:
+                return 0.0, (-1, -1)
             score, loc = self._best_raw(crop, name)
             if loc[0] < 0:
                 return score, loc

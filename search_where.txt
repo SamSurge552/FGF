@@ -32,6 +32,8 @@ prayer_label  祈祷舰          整屏                             原图
 flag          组队旗          左侧船队栏（对齐后的 hud_ship）  二值，只留浅蓝旗面（H96–112 S145–230 V160–220）。图是 flag.png。黑底也参与，避免同色块配成 1.0
 trading       跑商            整屏                             原图
 team_btn      组队            右 HUD（对齐后的 hud_right）     二值，只留浅色底（H0–15/165–179 S80–160 V220–255）。图是 team.png，不是组队旗。较暗的旗面不收
+goldflag      金币旗          整屏（组队面板打开之后）         原图。图是 goldflag.png
+goldjoin      金币加入        整屏（组队面板打开之后）         原图。图是 goldjoin.png。和 goldflag 的对应只看 goldcomp，不写死像素
 invite        邀请            整屏（组队面板打开之后）         原图
 invite_all    邀请全部        整屏（邀请面板打开之后）         原图
 back          返回            整屏（面板打开之后）             原图
@@ -73,8 +75,23 @@ hud_bottom    （没有单独阈值）不对整张图做匹配。对齐得到范
                               仓储图标在这块里找。没对齐过：
                               1920x1080 底部居中 (663,924)
                               大小 593x156
+ruin          遗迹            整屏                             原图。图是 ruin.png。入口图标，不是列表里的金色遗迹
+ruin_gold     金色遗迹        整屏                             先原图匹配，再看命中块。图是 ruin_gold.png。
+                                                               只留落在这张图自己的 HSV 最小最大里的像素，
+                                                               占比要到 0.90。蓝、紫、红底没有这段颜色，不算命中。
+                                                               开界面和列表都认这个，点过的位置也只来自这些命中
+heroshard     英雄碎片        整屏（点开一座遗迹之后）         原图。图是 heroshard.png
+attackruin    掠夺            整屏（点开一座遗迹之后）         原图。图是 attackruin.png
+closeruin     关闭遗迹        整屏（点开一座遗迹之后）         原图。图是 closeruin.png
+ruinstart     遗迹开始        整屏（点过掠夺之后）             原图。图是 ruinstart.png
+ruinskip      跳过战斗        整屏（点过开始之后）             原图。图是 ruinskip.png
+ruinsucc      遗迹确认        整屏（跳过战斗之后）             原图。图是 ruinsucc.png。出现先当作这次成功。和 ruinfail 同一段等待
+ruinfail      遗迹失败        整屏（跳过战斗之后）             原图。图是 ruinfail.png。退出。看到就点掉并跳过这座，不要再点掠夺
+ruinrefresh   刷新遗迹        整屏（遗迹列表上）               原图。图是 ruinrefresh.png。按钮还在。每次连点两次，间隔 0.5 秒
+ruin_done     遗迹已尽        整屏（点过掠夺、等开始的同一段） 原图。图是 ruin_done.png。停留很短，不要等面板超时再找
+ruinzero      遗迹为零        整屏（扫遗迹列表的同一帧）       原图。图是 ruinzero.png。0/4。看到就结束，不点，不刷新
 
-不在上表里、也不参与匹配：pic/ship/spare，collection_current（整页清单）。
+不在上表里、也不参与匹配：pic/ship/spare，collection_current（整页清单），goldcomp.png（只用来量 goldflag 和 goldjoin 的相对位置）。
 
 聊天页、管理页不进 HUD测试，也不进主流程。那是聊天面板顶部的页签条，只留给以后的聊天工具（chat_log.py），优先级低。
 

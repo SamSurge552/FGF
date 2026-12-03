@@ -15,7 +15,7 @@ _TIMEOUT_ADD = 30.0
 
 
 def _empty() -> dict[str, Any]:
-    return {"goal0": [], "goal1": []}
+    return {"goal0": [], "goal1": [], "goal1_low": [], "goldjoin": []}
 
 
 def load() -> dict[str, Any]:
@@ -26,6 +26,8 @@ def load() -> dict[str, Any]:
             return _empty()
         data.setdefault("goal0", [])
         data.setdefault("goal1", [])
+        data.setdefault("goal1_low", [])
+        data.setdefault("goldjoin", [])
         return data
     except (OSError, json.JSONDecodeError):
         return _empty()
@@ -81,15 +83,18 @@ def timeouts_goal0() -> dict[str, float]:
     }
 
 
-def timeouts_goal1() -> dict[str, float]:
-    durs, apps = _durations(load()["goal1"])
+def timeouts_goal1(bucket: str = "goal1") -> dict[str, float]:
+    durs, apps = _durations(load()[bucket])
     appear_wait = 25.0
     gone_wait = float(config.RALLY_WAIT)
     gone_confirm = 2.0
     min_rally = float(config.DEFAULT_AVG_WAIT)
+    appear_cap = float(
+        config.GOLD_APPEAR_CAP if bucket == "goldjoin" else config.RALLY_APPEAR_CAP
+    )
     if apps:
         recent_apps = apps[-_RECENT:]
-        appear_wait = min(45.0, max(10.0, max(recent_apps) * 2.2 + 1.0))
+        appear_wait = min(appear_cap, max(10.0, max(recent_apps) * 2.2 + 1.0))
     if len(durs) >= _RECENT:
         recent = durs[-_RECENT:]
         med = sorted(recent)[len(recent) // 2]
@@ -113,6 +118,7 @@ def timeouts() -> dict[str, float]:
 def _record(goal: str, appear_s: float | None, duration_s: float, reason: str) -> None:
     data = load()
     value = round(float(duration_s), 2)
+    data.setdefault(goal, [])
     data[goal].append(
         {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -130,6 +136,8 @@ def record_goal0(appear_s: float | None, duration_s: float, reason: str) -> dict
     return timeouts_goal0()
 
 
-def record_goal1(appear_s: float | None, duration_s: float, reason: str) -> dict[str, float]:
-    _record("goal1", appear_s, duration_s, reason)
-    return timeouts_goal1()
+def record_goal1(
+    appear_s: float | None, duration_s: float, reason: str, bucket: str = "goal1"
+) -> dict[str, float]:
+    _record(bucket, appear_s, duration_s, reason)
+    return timeouts_goal1(bucket)

@@ -37,6 +37,8 @@ HUD_LOC_THRESH = 0.55
 HUD_RIGHT_BOTTOM_GAP = 144
 # 下方 HUD 只作区域。图在 pic/storage/hud_bottom.png，593x156。没对齐过时贴在 1920x1080 底部居中。
 HUD_BOTTOM = os.path.join(STABLE, "hud_bottom.png")
+# 只用来量 goldflag 和 goldjoin 的相对位置，不进 TEMPLATES，不当画面模板
+GOLD_COMP = os.path.join(STABLE, "goldcomp.png")
 HUD_BOTTOM_SIZE = (593, 156)
 SHIP_ICON_THRESH = 0.50
 # 船标模板：pic/ship/tpl/ship_000.png … ship_337.png，已是 HSV 二值。不再现场旋转彩色 icon。
@@ -46,6 +48,9 @@ SHIP_HUD_THRESH = 0.75
 # OpenCV HSV。船体亮灰绿。
 SHIP_HSV_LO = (28, 25, 110)
 SHIP_HSV_HI = (45, 70, 210)
+# 命中块里落在 ruin_gold.png 自身 HSV 最小最大里的像素占比。
+# 20261129 遗迹界面：金色 0.996–1.000，紫色和绿色徽章是 0。0.90 在这段空档里。
+RUIN_GOLD_FRAC = 0.90
 # 点「查看」之后整图认等级。灰度二值，和 pic/lvl/tpl 同一套。
 LVL_TPL = os.path.join(PIC, "lvl", "tpl")
 LVL_MIN = 16
@@ -83,6 +88,11 @@ SHIP_WAIT = 10.0
 SETTINGS_WAIT = 8.0
 RALLY_RED_WAIT = 5.0
 RALLY_WAIT = 300.0
+# 认新旗的出场等待封顶。金币船见过约 40 秒，45 会把还在飞的当成没旗。
+RALLY_APPEAR_CAP = 45.0
+GOLD_APPEAR_CAP = 90.0
+# 加入金币（目标7）船队栏有旗时，等打完的上限。大船。目标5是小船，不要用这个。
+GOLD_FLAG_WAIT = 15 * 60
 # 黄确认后一直没有过线的旗：只短等修理，不要占用整段集结超时
 RALLY_NO_FLAG_WAIT = 20.0
 # 贡品成功先不看邮件。别的舰队自动组队也会带进 WIN+NEW+LOOT。
@@ -95,6 +105,7 @@ INFINITE = False
 WATCH_ONLY = False
 
 # 贡品船目标等级；数字与「等级」两字对齐。正数=向上拖（等级+）次数，0=不拖
+LOW_TRIBUTE = False
 TRIBUTE_LEVEL = 4
 LEVEL_DRAGS = 0
 LEVEL_DRAG_PX = 55
@@ -137,6 +148,8 @@ TEMPLATES = {
     "hud_right": os.path.join(STABLE, "hud_right.png"),
     "hud_ship": os.path.join(STABLE, "hud_ship.png"),
     "team_btn": os.path.join(STABLE, "team.png"),
+    "goldflag": os.path.join(STABLE, "goldflag.png"),
+    "goldjoin": os.path.join(STABLE, "goldjoin.png"),
     "invite": os.path.join(STABLE, "invite.png"),
     "invite_all": os.path.join(STABLE, "invite_all.png"),
     "back": os.path.join(STABLE, "back.png"),
@@ -169,6 +182,18 @@ TEMPLATES = {
     "good": os.path.join(STABLE, "good.png"),
     "good1": os.path.join(STABLE, "good1.png"),
     "close_btn": os.path.join(STABLE, "close.png"),
+    "ruin": os.path.join(STABLE, "ruin.png"),
+    "ruin_gold": os.path.join(STABLE, "ruin_gold.png"),
+    "heroshard": os.path.join(STABLE, "heroshard.png"),
+    "attackruin": os.path.join(STABLE, "attackruin.png"),
+    "closeruin": os.path.join(STABLE, "closeruin.png"),
+    "ruinstart": os.path.join(STABLE, "ruinstart.png"),
+    "ruinskip": os.path.join(STABLE, "ruinskip.png"),
+    "ruinsucc": os.path.join(STABLE, "ruinsucc.png"),
+    "ruinfail": os.path.join(STABLE, "ruinfail.png"),
+    "ruinrefresh": os.path.join(STABLE, "ruinrefresh.png"),
+    "ruin_done": os.path.join(STABLE, "ruin_done.png"),
+    "ruinzero": os.path.join(STABLE, "ruinzero.png"),
 }
 
 # 面板上每一项单独对应一个模板。改这里的默认值，再由助手设置覆盖。
@@ -191,6 +216,8 @@ THRESH_FIELDS = (
     ("flag", "组队旗", 0.75),
     ("trading", "跑商", 0.85),
     ("team_btn", "组队", 0.82),
+    ("goldflag", "金币旗", 0.88),
+    ("goldjoin", "金币加入", 0.88),
     ("invite", "邀请", 0.88),
     ("invite_all", "邀请全部", 0.88),
     ("back", "返回", 0.88),
@@ -219,6 +246,18 @@ THRESH_FIELDS = (
     ("good", "点赞", 0.88),
     ("good1", "点赞成功", 0.88),
     ("close_btn", "关闭", 0.88),
+    ("ruin", "遗迹", 0.88),
+    ("ruin_gold", "金色遗迹", 0.88),
+    ("heroshard", "英雄碎片", 0.88),
+    ("attackruin", "掠夺", 0.88),
+    ("closeruin", "关闭遗迹", 0.88),
+    ("ruinstart", "遗迹开始", 0.88),
+    ("ruinskip", "跳过战斗", 0.88),
+    ("ruinsucc", "遗迹确认", 0.88),
+    ("ruinfail", "遗迹失败", 0.88),
+    ("ruinrefresh", "刷新遗迹", 0.88),
+    ("ruin_done", "遗迹已尽", 0.88),
+    ("ruinzero", "遗迹为零", 0.88),
     ("ship_icon", "船标", 0.50),
     ("ship_hud", "船标误检", 0.75),
     ("lvl", "等级数字", 0.80),
@@ -236,7 +275,7 @@ def thresh_for(name: str) -> float:
 _MATCH_SLACK = 0.10
 _MATCH_FLOOR = 0.70
 # 这几项分差本来就小，或者分数不是同一套，不放宽
-_NO_SLACK = {"lvl", "ship_icon", "atk", "flag", "team_btn", "storage", "ship_hud"}
+_NO_SLACK = {"lvl", "ship_icon", "atk", "flag", "team_btn", "storage", "ship_hud", "ruinzero"}
 
 
 def match_floor(name: str, thresh: float) -> float:
